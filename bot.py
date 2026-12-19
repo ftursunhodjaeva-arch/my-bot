@@ -68,20 +68,30 @@ async def find_and_propose() -> None:
                                    f"🤷 Собрано постов: {len(posts)}, но новых подходящих нет. Попробую позже.")
             return
 
-        try:
-            idx, reason, rejected = await ai.pick_best(candidates)
-            for i in rejected:
-                storage.mark_seen(candidates[i].uid)
-            if idx < 0:
-                await bot.send_message(settings.admin_id,
-                                       f"🤷 Claude не нашёл достойного поста.\n<i>{html.escape(reason)}</i>")
+        best = None
+        if ai.available():
+            try:
+                idx, reason, rejected = await ai.pick_best(candidates)
+                for i in rejected:
+                    storage.mark_seen(candidates[i].uid)
+                if idx < 0:
+                    await bot.send_message(settings.admin_id,
+                                           f"🤷 Claude не нашёл достойного поста.\n<i>{html.escape(reason)}</i>")
+                    return
+                best = candidates[idx]
+                storage.mark_seen(best.uid)
+                text = await ai.rewrite(best.text, load_template())
+            except ai.AIUnavailable:
+                best = None  # ключ отклонён — ниже возьмём пост без ИИ
+            except ai.AIError as e:
+                await bot.send_message(settings.admin_id, f"⚠️ {html.escape(str(e))}")
                 return
-            best = candidates[idx]
+        if best is None:
+            best = candidates[0]  # фильтр уже отсортировал: лучший по теме, просмотрам и свежести
             storage.mark_seen(best.uid)
-            text = await ai.rewrite(best.text, load_template())
-        except ai.AIError as e:
-            await bot.send_message(settings.admin_id, f"⚠️ {html.escape(str(e))}")
-            return
+            text = html.escape(best.text[:3500])
+            reason = (f"режим без ИИ ({ai.unavailable_reason()}): лучший по просмотрам и свежести. "
+                      "Это исходный текст — перепишите его своими словами через «✏️ Мои правки» → ТЕКСТ: …")
 
         draft_id = storage.add_draft(best.uid, best.url, best.text, text)
         await send_draft(draft_id, note=f"Почему выбран: {reason}")
@@ -154,6 +164,10 @@ async def on_redo(cb: CallbackQuery):
     draft_id, d = await _pending(cb)
     if not d:
         return
+    if not ai.available():
+        await cb.answer()
+        await cb.message.answer("🤖 ИИ пока не подключён, переписать автоматически не могу.\nПришлите свой текст целиком, начав со слова <code>ТЕКСТ:</code>")
+        return
     await cb.answer("Переписываю…")
     await cb.message.edit_reply_markup(reply_markup=None)
     try:
@@ -213,6 +227,10 @@ async def on_feedback(m: Message):
         storage.update_text(draft_id, m.html_text.split(":", 1)[1].strip())
         await send_draft(draft_id, note="Ваш текст")
         return
+    if not ai.available():
+        awaiting_feedback[m.from_user.id] = draft_id
+        await m.answer("🤖 ИИ пока не подключён, переписать автоматически не могу.\nПришлите свой текст целиком, начав со слова <code>ТЕКСТ:</code>")
+        return
     await m.answer("🔄 Учитываю правки…")
     try:
         text = await ai.rewrite(d["source_text"], load_template(), feedback=m.text, previous=d["text"])
@@ -238,7 +256,8 @@ async def scheduler():
 
 async def main():
     me = await bot.get_me()
-    log.info("Бот @%s запущен. Админ: %s, канал: %s", me.username, settings.admin_id, settings.channel_id)
+    log.info("Бот @%s запущен. Админ: %s, канал: %s, ИИ: %s", me.username, settings.admin_id, settings.channel_id,
+             "подключён" if ai.available() else f"нет ({ai.unavailable_reason()})")
     asyncio.create_task(scheduler())
     await dp.start_polling(bot)
 

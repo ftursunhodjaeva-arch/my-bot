@@ -1,13 +1,16 @@
 """Работа с Claude: выбор лучшего поста и переписывание под шаблон канала."""
 import json
 import logging
+import os
 
 import anthropic
 
 from collector import Post
 
 log = logging.getLogger(__name__)
-client = anthropic.AsyncAnthropic()  # ключ берётся из ANTHROPIC_API_KEY
+_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+client = anthropic.AsyncAnthropic(api_key=_API_KEY) if _API_KEY else None
+_unavailable_reason = None if client else "ключ ИИ не задан"
 MODEL = "claude-opus-5-5"
 
 SELECT_SCHEMA = {
@@ -61,7 +64,22 @@ class AIError(Exception):
     pass
 
 
+class AIUnavailable(AIError):
+    """ИИ не подключён или ключ неверный: бот переходит в режим без ИИ."""
+
+
+def available() -> bool:
+    return client is not None and _unavailable_reason is None
+
+
+def unavailable_reason() -> str:
+    return _unavailable_reason or ""
+
+
 async def _ask(system: str, user: str, schema: dict, effort: str) -> dict:
+    global _unavailable_reason
+    if not available():
+        raise AIUnavailable(f"ИИ не подключён: {unavailable_reason()}")
     try:
         response = await client.beta.messages.create(
             model=MODEL,
@@ -73,7 +91,9 @@ async def _ask(system: str, user: str, schema: dict, effort: str) -> dict:
             fallbacks="default",
         )
     except anthropic.AuthenticationError as e:
-        raise AIError("Неверный ANTHROPIC_API_KEY") from e
+        _unavailable_reason = "неверный ANTHROPIC_API_KEY"
+        log.warning("Ключ Claude отклонён — дальше работаю без ИИ")
+        raise AIUnavailable("ИИ не подключён: неверный ANTHROPIC_API_KEY") from e
     except anthropic.RateLimitError as e:
         raise AIError("Лимит запросов Claude исчерпан, попробуйте позже") from e
     except anthropic.APIStatusError as e:

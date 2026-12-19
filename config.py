@@ -52,7 +52,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    _required("ANTHROPIC_API_KEY")  # читается SDK Anthropic напрямую
+    # ANTHROPIC_API_KEY необязателен: без него бот работает в режиме без ИИ (см. ai.available)
     return Settings(
         bot_token=_required("BOT_TOKEN"),
         admin_id=int(_required("ADMIN_ID")),
