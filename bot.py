@@ -241,6 +241,17 @@ async def on_feedback(m: Message):
     await send_draft(draft_id, note="С учётом ваших правок")
 
 
+@dp.message(F.chat.type == "private", ~is_admin)
+async def on_stranger(m: Message):
+    """Не админ: подсказываем его Telegram ID, чтобы владелец мог вписать его в ADMIN_ID."""
+    log.info("Сообщение от не-админа id=%s", m.from_user.id)
+    await m.answer(
+        f"Ваш Telegram ID: <code>{m.from_user.id}</code>\n\n"
+        "Если вы владелец этого бота — впишите это число в переменную ADMIN_ID "
+        "и перезапустите бота. Остальным бот не отвечает."
+    )
+
+
 # ---------- расписание ----------
 
 async def scheduler():
